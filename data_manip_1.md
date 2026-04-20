@@ -1,5 +1,7 @@
 # Data manipulation with pandas
 ---
+# Transforming Dataframes
+---
 ## Information about the dataframe:
 ```python
 df.head() #or df.head(n)
