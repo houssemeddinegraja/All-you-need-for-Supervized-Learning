@@ -78,3 +78,13 @@ df.iloc[2:5, 1:4]
 pivoted_df = df.pivot_table("col1", index="col2", columns="extra_col")
 pivoted_df.loc["col1_of_index_arg":"col2_of_index_arg"]
 ```
+## .loc + Slicing
+Pivot tables are just DataFrames with sorted indexes
+```python
+pivoted_df.loc["val1_of_index_arg_col":"val2_of_index_arg_col"]
+```
+## The axis argument
+```python
+pivoted_df.mean(axis="index") #default, calculates mean across thr rows (the index argument in the pivot table)
+pivoted_df.mean(axis="columns") #calculates mean across the columns (the columns argument in the pivot table)
+```
