@@ -1,3 +1,5 @@
 # Model-Building-Workflow
-
-Classification and Regression codes to copy and reuse
+- [x] Reusable Classification and Regression workflows
+- [x] Data Manipulation syntax
+- [ ] Feature Engineering
+- [ ] Preprocessing
