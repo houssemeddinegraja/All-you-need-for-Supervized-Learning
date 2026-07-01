@@ -54,7 +54,7 @@ param_grid = {
     'classifier__C': [0.1, 1, 10]
 }
 
-grid_search = GridSearchCV(full_pipeline, param_grid, cv=5)
+grid_search = GridSearchCV(full_pipeline, param_grid, cv=5, scoring='f1_weighted')  # or 'roc_auc', 'recall', etc.
 
 # 9. EXECUTE EVERYTHING
 grid_search.fit(X_train, y_train)
