@@ -6,8 +6,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.linear_model import LogisticRegression
+# Import reporting tools
+from sklearn.metrics import classification_report, confusion_matrix
 
-# 1. LOAD & PRE-CLEAN (Handle the '?' trick we found)
+# 1. LOAD & PRE-CLEAN
 df = pd.read_csv("your_data.csv")
 df.replace('?', np.nan, inplace=True)
 df = df.infer_objects() 
@@ -47,20 +49,27 @@ full_pipeline = Pipeline(steps=[
 ])
 
 # 8. HYPERPARAMETER TUNING (Grid Search)
-# Note: You can tune the imputer AND the model here!
 param_grid = {
-    'preprocessor__num__imputer__strategy': ['mean', 'median'], # Tuning preprocessing!
-    'classifier__C': [0.1, 1, 10]                               # Tuning the model!
+    'preprocessor__num__imputer__strategy': ['mean', 'median'],
+    'classifier__C': [0.1, 1, 10]
 }
 
-# The Supervisor (GridSearchCV) wraps the Assembly Line (Pipeline)
 grid_search = GridSearchCV(full_pipeline, param_grid, cv=5)
 
 # 9. EXECUTE EVERYTHING
 grid_search.fit(X_train, y_train)
 
-# 10. RESULTS
-best_score = grid_search.best_score_
-predictions = grid_search.predict(X_test)
+# 10. RESULTS & FORMATTED EVALUATION (Matching your image layout)
+best_model = grid_search.best_estimator_
+predictions = best_model.predict(X_test)
+test_accuracy = best_model.score(X_test, y_test)
 
-print(f"Best Accuracy: {best_score}")
+print("\n" + "="*55)
+print(f"Test Accuracy : {test_accuracy:.4f}")
+print("="*55)
+print(classification_report(y_test, predictions))
+print("="*55)
+print("CONFUSION MATRIX:")
+print("="*55)
+print(confusion_matrix(y_test, predictions))
+print("="*55 + "\n")
