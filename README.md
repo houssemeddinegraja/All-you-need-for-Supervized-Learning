@@ -2,5 +2,5 @@
 - [x] Reusable Classification and Regression workflows
 - [x] Data Manipulation syntax
 - [x] Data Cleaning
-- [ ] Feature Engineering
-- [ ] Preprocessing
+- [x] Feature Engineering
+- [ ] Preprocessing (pretty much in the pipeline)
