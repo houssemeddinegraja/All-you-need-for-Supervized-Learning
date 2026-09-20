@@ -1,152 +1,217 @@
-"""
-Reusable Ridge regression pipeline (post data-cleaning/EDA).
-Assumes X has already been cleaned/feature-engineered upstream if needed.
-"""
-
-import joblib
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-from sklearn.model_selection import train_test_split, GridSearchCV
+from ydata_profiling import ProfileReport
+
 from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import StandardScaler, OneHotEncoder
-from sklearn.linear_model import Ridge
-from sklearn.dummy import DummyRegressor
-from sklearn.metrics import (
-    root_mean_squared_error,
-    r2_score,
-    mean_absolute_error,
-    median_absolute_error,
+from sklearn.linear_model import SGDRegressor
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.model_selection import GridSearchCV, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import (
+    FunctionTransformer,
+    KBinsDiscretizer,
+    MinMaxScaler,
+    OneHotEncoder,
+    OrdinalEncoder,
+    RobustScaler,
+    StandardScaler,
 )
 
-# ------------------------------------------------------------------
-# CONFIG — edit these two lines per dataset
-# ------------------------------------------------------------------
-DATA_PATH = "your_housing_or_sales_data.csv"
-TARGET_COLUMN = "target_column_name"
+# ==============================================================================
+# 1. LOAD YOUR DATASET
+# ==============================================================================
+# Replace 'your_dataset.csv' with your actual file path
+df = pd.read_csv("your_dataset.csv")
 
-# 1. LOAD & PRE-CLEAN
-df = pd.read_csv(DATA_PATH)
-df.replace('?', np.nan, inplace=True)
-df = df.infer_objects()
+TARGET_COLUMN = "your_target_column_name"
 
-# 2. SEPARATE FEATURES & TARGET
-X = df.drop(columns=[TARGET_COLUMN])
+# ==============================================================================
+# 2. AUTOMATED EXPLORATORY DATA ANALYSIS (EDA)
+# ==============================================================================
+print("Generating comprehensive EDA profile report...")
+
+# Create the profile report
+profile = ProfileReport(
+    df, 
+    title="Pre-Modeling Data Profile", 
+    explorative=True
+)
+
+# Save to an HTML file
+profile.to_file("eda_report.html")
+print("EDA Report saved as 'eda_report.html'. Open it to decide your pipeline mappings!\n")
+
+# ==============================================================================
+# 3. DATA PREPARATION & SPLITTING
+# ==============================================================================
+X = df.drop(TARGET_COLUMN, axis=1)
 y = df[TARGET_COLUMN]
 
-# 3. TRAIN/TEST SPLIT
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+# Handle missing target rows (cannot train on missing labels)
+valid_target_idx = y.dropna().index
+X, y = X.loc[valid_target_idx], y.loc[valid_target_idx]
 
-# 4. IDENTIFY COLUMNS
-numeric_cols = X_train.select_dtypes(include=['int64', 'float64']).columns
-categorical_cols = X_train.select_dtypes(include=['object', 'category']).columns
+# Train/Val/Test Split (Prevent Data Leakage)
+X_temp, X_test, y_temp, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+X_train, X_val, y_train, y_val = train_test_split(
+    X_temp, y_temp, test_size=0.25, random_state=42
+)
 
-# 5. PREPROCESSING ("Mini-Pipelines")
-num_transformer = Pipeline(steps=[
-    ('imputer', SimpleImputer(strategy='median')),
-    ('scaler', StandardScaler())
+# ==============================================================================
+# 4. DEFINING TRANSFORMATION PIPELINES
+# ==============================================================================
+# Option A: Z-Score Standardization (Bell-curve data)
+standard_num_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="mean")),
+    ("scaler", StandardScaler()),
 ])
 
-cat_transformer = Pipeline(steps=[
-    ('imputer', SimpleImputer(strategy='most_frequent')),
-    ('encoder', OneHotEncoder(handle_unknown='ignore'))
+# Option B: Log Scaling (Right-skewed / Exponential data)
+log_scale_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="median")),
+    ("log_transform", FunctionTransformer(np.log1p, validate=True)),
+    ("scaler", StandardScaler()),
 ])
 
-# 6. COLUMN TRANSFORMER
-preprocessor = ColumnTransformer(transformers=[
-    ('num', num_transformer, numeric_cols),
-    ('cat', cat_transformer, categorical_cols)
+# Option C: Robust Scaling (Data with extreme outliers)
+robust_scale_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="median")),
+    ("scaler", RobustScaler()),
 ])
 
-# 7. BASELINE — what's the floor we need to beat?
-baseline = Pipeline(steps=[
-    ('preprocessor', preprocessor),
-    ('regressor', DummyRegressor(strategy='mean'))
-])
-baseline.fit(X_train, y_train)
-baseline_r2 = baseline.score(X_test, y_test)
-print(f"Baseline (predict mean) R^2: {baseline_r2:.4f}\n")
-
-# 8. MASTER PIPELINE (Preprocessing + Regression Model)
-full_pipeline = Pipeline(steps=[
-    ('preprocessor', preprocessor),
-    ('regressor', Ridge())
+# Option D: Binning (Continuous data with non-linear trends)
+binning_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="median")),
+    ("binner", KBinsDiscretizer(n_bins=5, encode="onehot", strategy="quantile")),
 ])
 
-# 9. HYPERPARAMETER TUNING (Grid Search)
+# Option E: One-Hot Encoding (Unordered Categorical data)
+onehot_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="most_frequent")),
+    ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+])
+
+# Option F: Ordinal Encoding (Ordered Categorical data)
+custom_order = [["Low", "Medium", "High"]] 
+ordinal_pipeline = Pipeline([
+    ("imputer", SimpleImputer(strategy="most_frequent")),
+    ("ordinal", OrdinalEncoder(categories=custom_order)),
+    ("scaler", MinMaxScaler()), 
+])
+
+# ==============================================================================
+# 5. MASTER PREPROCESSOR (ColumnTransformer Routing)
+# ==============================================================================
+preprocessor = ColumnTransformer(
+    transformers=[
+        ("zscore_num", standard_num_pipeline, ["normal_col_1"]),
+        ("log_num", log_scale_pipeline, ["skewed_col_1"]),
+        ("robust_num", robust_scale_pipeline, ["outlier_heavy_col"]),
+        ("binned_num", binning_pipeline, ["latitude_col"]),
+        ("nominal_cat", onehot_pipeline, ["categorical_col_1"]),
+        ("ordinal_cat", ordinal_pipeline, ["ranked_col_1"]),
+    ],
+    remainder="drop" 
+)
+
+# ==============================================================================
+# 6. MASTER MODEL PIPELINE & AUTOMATED HYPERPARAMETER TUNING
+# ==============================================================================
+master_pipeline = Pipeline([
+    ("preprocessor", preprocessor),
+    ("model", SGDRegressor(random_state=42)),
+])
+
 param_grid = {
-    'preprocessor__num__imputer__strategy': ['mean', 'median'],
-    'regressor__alpha': [0.1, 1.0, 10.0, 100.0]
+    "model__alpha": [0.0001, 0.001, 0.01],
+    "model__learning_rate": ["constant", "adaptive"],
+    "model__eta0": [0.01, 0.05],
+    "model__max_iter": [1000, 2000],
 }
 
-grid_search = GridSearchCV(full_pipeline, param_grid, cv=5, scoring='r2')
+grid_search = GridSearchCV(
+    master_pipeline,
+    param_grid,
+    cv=3,
+    scoring="neg_root_mean_squared_error",
+    n_jobs=-1,
+)
 
-# 10. EXECUTE
+print("Training models...")
 grid_search.fit(X_train, y_train)
 
-# 11. INSPECT THE SEARCH ITSELF, not just the final score
-print("Best params:", grid_search.best_params_)
-print(f"Best CV R^2: {grid_search.best_score_:.4f}\n")
-cv_results = pd.DataFrame(grid_search.cv_results_).sort_values('rank_test_score')
-print("Top 5 parameter combinations:")
-print(cv_results[['params', 'mean_test_score', 'std_test_score']].head(5).to_string(index=False))
-print()
-
-# 12. RESULTS & REGRESSION PERFORMANCE DASHBOARD
+# ==============================================================================
+# 7. EVALUATION & METRICS SUMMARY
+# ==============================================================================
 best_model = grid_search.best_estimator_
-predictions = best_model.predict(X_test)
 
-r2 = r2_score(y_test, predictions)
-rmse = root_mean_squared_error(y_test, predictions)
-mae = mean_absolute_error(y_test, predictions)
-medae = median_absolute_error(y_test, predictions)
+# Generate Predictions
+val_predictions = best_model.predict(X_val)
+test_predictions = best_model.predict(X_test)
 
-print("\n" + "=" * 55)
-print("REGRESSION PERFORMANCE METRICS")
-print("=" * 55)
-print(f"R-squared Score (R^2)       : {r2:.4f}  (baseline: {baseline_r2:.4f})")
-print(f"Root Mean Squared Error     : {rmse:.2f}")
-print(f"Mean Absolute Error (MAE)   : {mae:.2f}")
-print(f"Median Absolute Error       : {medae:.2f}")
-print("=" * 55)
-print("SAMPLE PREDICTIONS VS ACTUALS (Evaluation Check)")
-print("=" * 55)
-comparison_df = pd.DataFrame({'Actual Value': y_test, 'Predicted Value': predictions})
-print(comparison_df.head(10).to_string(index=False))
-print("=" * 55 + "\n")
+# Calculate Metrics
+val_rmse = root_mean_squared_error(y_val, val_predictions)
+val_mae = mean_absolute_error(y_val, val_predictions)
 
-# 13. DIAGNOSTIC PLOTS — catch non-linearity / heteroscedasticity the metrics hide
-residuals = y_test - predictions
+test_rmse = root_mean_squared_error(y_test, test_predictions)
+test_mae = mean_absolute_error(y_test, test_predictions)
 
-fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+# Build Formatted Metrics Table
+metrics_summary = pd.DataFrame(
+    {
+        "RMSE (Root Mean Squared Error)": [val_rmse, test_rmse],
+        "MAE (Mean Absolute Error)": [val_mae, test_mae],
+    },
+    index=["Validation Set", "Test Set"],
+)
 
-axes[0].scatter(predictions, y_test, alpha=0.5)
-lims = [min(y_test.min(), predictions.min()), max(y_test.max(), predictions.max())]
-axes[0].plot(lims, lims, 'r--', linewidth=1)
-axes[0].set_xlabel("Predicted")
-axes[0].set_ylabel("Actual")
-axes[0].set_title("Predicted vs Actual")
+# Display Best Model Hyperparameters
+print("\n" + "=" * 65)
+print("             BEST MODEL HYPERPARAMETERS")
+print("=" * 65)
+for key, value in grid_search.best_params_.items():
+    print(f" {key.replace('model__', ''):<20} : {value}")
 
-axes[1].scatter(predictions, residuals, alpha=0.5)
-axes[1].axhline(0, color='r', linestyle='--', linewidth=1)
-axes[1].set_xlabel("Predicted")
-axes[1].set_ylabel("Residual (Actual - Predicted)")
-axes[1].set_title("Residuals vs Predicted")
+# Display Formatted Metrics Summary
+print("\n" + "=" * 65)
+print("            MODEL PERFORMANCE EVALUATION SUMMARY")
+print("=" * 65)
+print(
+    metrics_summary.to_string(
+        formatters={
+            "RMSE (Root Mean Squared Error)": "{:,.4f}".format,
+            "MAE (Mean Absolute Error)": "{:,.4f}".format,
+        }
+    )
+)
 
-plt.tight_layout()
-plt.savefig("regression_diagnostics.png", dpi=150)
-plt.show()
+# ==============================================================================
+# 8. FEATURE IMPORTANCE (TOP DRIVERS)
+# ==============================================================================
+# Extract the trained components from the master pipeline
+trained_preprocessor = best_model.named_steps["preprocessor"]
+trained_model = best_model.named_steps["model"]
 
-# 14. FEATURE COEFFICIENTS (linear model — directly interpretable)
-feature_names = best_model.named_steps['preprocessor'].get_feature_names_out()
-coefs = best_model.named_steps['regressor'].coef_
-coef_df = pd.DataFrame({'feature': feature_names, 'coefficient': coefs})
-coef_df = coef_df.reindex(coef_df.coefficient.abs().sort_values(ascending=False).index)
-print("Top features by |coefficient|:")
-print(coef_df.head(15).to_string(index=False))
+# Retrieve the dynamically generated feature names (e.g., one-hot encoded categories)
+feature_names = trained_preprocessor.get_feature_names_out()
 
-# 15. PERSIST THE MODEL
-joblib.dump(best_model, "ridge_regression_model.pkl")
-print("\nModel saved to ridge_regression_model.pkl")
+# Retrieve model weights (coefficients)
+weights = trained_model.coef_
+
+# Compile into a DataFrame and sort by the absolute magnitude of the weight
+importance_df = pd.DataFrame({
+    "Feature": feature_names,
+    "Weight": weights,
+    "Absolute_Importance": np.abs(weights)
+}).sort_values(by="Absolute_Importance", ascending=False)
+
+print("\n" + "=" * 65)
+print("             TOP 10 MOST IMPORTANT FEATURES")
+print("=" * 65)
+# Display top 10 without the internal absolute sorting column
+display_df = importance_df[["Feature", "Weight"]].head(10)
+print(display_df.to_string(index=False, formatters={"Weight": "{:,.4f}".format}))
+print("=" * 65 + "\n")
